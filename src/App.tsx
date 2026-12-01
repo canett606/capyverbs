@@ -61,6 +61,20 @@ function Shell() {
   );
 }
 
+function otherCapis(user: string): { name: string; hint: string; href: string }[] {
+  const local = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+  const origin = local ? `${window.location.protocol}//${window.location.hostname}:5175` : "https://canett606.github.io/capyprovincias";
+  const query = user ? `?usuario=${encodeURIComponent(user)}` : "";
+  const href = (path: string) => `${origin}/${query}#${path}`;
+  return [
+    { name: "CapyValencià", hint: "Gènere, dies i mesos", href: href("/valencia-inicio") },
+    { name: "CapyProvincias", hint: "Las 50 provincias", href: href("/provincias-inicio") },
+    { name: "CapyRíos", hint: "Los 22 ríos del examen", href: href("/rios-inicio") },
+    { name: "CapyCordilleras", hint: "Cordilleras, montes y depresiones", href: href("/cordilleras-inicio") },
+    { name: "CapiEuropa", hint: "Los países del mapa", href: href("/europa-inicio") },
+  ];
+}
+
 function Home({ onGo }: { onGo: (path: string) => void }) {
   const { profile, meta } = useStore();
   return (
@@ -98,10 +112,16 @@ function Home({ onGo }: { onGo: (path: string) => void }) {
         <button className="ghost" type="button" onClick={() => onGo("/ajustes")}>
           Ajustes
         </button>
-        <a className="ghost" href="https://canett606.github.io/capyprovincias/">
-          Otra persona
-        </a>
       </div>
+      <nav className="menu" aria-label="Otros capis">
+        <p className="on-lagoon">Otros capis</p>
+        {otherCapis(meta.named ? profile.nickname : "").map((game) => (
+          <a className="primary" key={game.name} href={game.href}>
+            {game.name}
+            <small>{game.hint}</small>
+          </a>
+        ))}
+      </nav>
     </section>
   );
 }

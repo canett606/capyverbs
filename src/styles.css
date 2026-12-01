@@ -68,12 +68,20 @@ h1 { font-size: 1.8rem; margin: 0.2rem 0 0.6rem; }
 
 .ghost { background: transparent; color: #fffaf3; border-color: #fffaf3; }
 
-a.ghost {
+a.ghost, a.primary {
   display: grid;
   place-items: center;
   text-decoration: none;
   text-align: center;
 }
+
+.primary small {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.on-lagoon { color: #fffaf3; font-weight: 700; margin: 18px 0 0; }
 
 .card .ghost, .question .ghost { color: #1b2a28; border-color: #1b2a28; }
 
