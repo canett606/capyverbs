@@ -100,7 +100,7 @@ export function DuelScreen({ codeFromLink, onExit }: { codeFromLink?: string; on
       <Capybara color={store.profile.color} hat={store.profile.hat} accessory={store.profile.accessory} mood={offline ? "oops" : "happy"} />
       {offline ? (
         <p role="status" className="help">
-          Se perdió el aviso en vivo. La partida sigue en el servidor; no se declara un ganador por desconexión.
+          Se cortó la conexión. Quien creó el código tiene que seguir en el duelo. No se declara un ganador por desconexión.
         </p>
       ) : null}
       {!snap ? (
@@ -152,7 +152,7 @@ export function DuelScreen({ codeFromLink, onExit }: { codeFromLink?: string; on
       {snap?.status === "lobby" ? (
         <div>
           <h1>Sala {snap.code}</h1>
-          <p>Comparte este enlace. Los dos tenéis que pulsar Listo.</p>
+          <p>Di este código. Deja esta pantalla abierta: el otro móvil entra en CapyVerbs, Duelo con código. Los dos pulsáis Listo.</p>
           <p className="code">{snap.code}</p>
           <button
             className="ghost"

@@ -1,4 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { VariantMode } from "../../shared/types";
+import { GuestLink, HostTable, type GuestAsk } from "./table";
 
 export interface DuelMember {
   userId: string;
@@ -36,13 +38,33 @@ export interface DuelSnap {
 }
 
 let client: SupabaseClient | null = null;
+let hostTable: HostTable | null = null;
+let guestLink: GuestLink | null = null;
 
-export function duelConfigured(): boolean {
+function cloud(): boolean {
   return Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY);
 }
 
+export function duelConfigured(): boolean {
+  return true;
+}
+
+function playerId(): string {
+  const key = "capyverbs-duel-id";
+  const saved = localStorage.getItem(key);
+  if (saved) return saved;
+  const next = crypto.randomUUID();
+  localStorage.setItem(key, next);
+  return next;
+}
+
+async function asGuest<T>(body: GuestAsk): Promise<T> {
+  if (!guestLink) throw new Error("No estás en una sala. Entra otra vez con el código.");
+  return guestLink.request(body) as Promise<T>;
+}
+
 function supabase(): SupabaseClient {
-  if (!duelConfigured()) throw new Error("Configurar conexión online");
+  if (!cloud()) throw new Error("Configurar conexión online");
   if (!client) {
     client = createClient(import.meta.env.VITE_SUPABASE_URL!, import.meta.env.VITE_SUPABASE_ANON_KEY!, {
       auth: { persistSession: true, autoRefreshToken: true },
@@ -79,42 +101,127 @@ async function invoke(action: string, payload: Record<string, unknown>): Promise
   return (data ?? {}) as Record<string, unknown>;
 }
 
-export function createRoom(input: { nickname: string; capybara: string; variantMode: string; seconds: number }) {
-  return invoke("create", input) as Promise<{ roomId: string; code: string }>;
+export async function createRoom(input: { nickname: string; capybara: string; variantMode: string; seconds: number }) {
+  if (cloud()) return invoke("create", input) as Promise<{ roomId: string; code: string }>;
+  const me = playerId();
+  const table = new HostTable(me);
+  const mode: VariantMode = input.variantMode === "standard" ? "standard" : "sheet";
+  const created = table.authority.create({
+    userId: me,
+    ip: "local",
+    nickname: input.nickname,
+    capybara: input.capybara,
+    variantMode: mode,
+    seconds: input.seconds,
+    seed: Date.now() % 1_000_000_000,
+  });
+  table.note(created.roomId);
+  const { openHost } = await import("./peer");
+  await openHost(created.code, (send, listen) => table.attach(send, listen));
+  hostTable = table;
+  guestLink = null;
+  return created;
 }
 
-export function joinRoom(input: { code: string; nickname: string; capybara: string }) {
-  return invoke("join", input) as Promise<{ roomId: string }>;
+export async function joinRoom(input: { code: string; nickname: string; capybara: string }) {
+  if (cloud()) return invoke("join", input) as Promise<{ roomId: string }>;
+  const me = playerId();
+  const { openGuest } = await import("./peer");
+  const pipe = await openGuest(input.code);
+  const link = new GuestLink(pipe.send, pipe.listen);
+  guestLink = link;
+  hostTable = null;
+  return link.request({
+    kind: "join",
+    userId: me,
+    nickname: input.nickname,
+    capybara: input.capybara,
+    code: input.code,
+  }) as Promise<{ roomId: string }>;
 }
 
-export function setReady(roomId: string) {
-  return invoke("ready", { roomId });
+export async function setReady(roomId: string) {
+  if (cloud()) return invoke("ready", { roomId });
+  const me = playerId();
+  if (hostTable) {
+    hostTable.authority.ready({ userId: me, roomId });
+    hostTable.push();
+    return;
+  }
+  await asGuest({ kind: "ready", userId: me, roomId });
 }
 
-export function configureRoom(input: { roomId: string; seconds: number; variantMode: string }) {
-  return invoke("configure", input);
+export async function configureRoom(input: { roomId: string; seconds: number; variantMode: string }) {
+  if (cloud()) return invoke("configure", input);
+  const me = playerId();
+  const mode: VariantMode = input.variantMode === "standard" ? "standard" : "sheet";
+  if (hostTable) {
+    hostTable.authority.configure({ userId: me, roomId: input.roomId, seconds: input.seconds, variantMode: mode });
+    hostTable.push();
+    return;
+  }
+  await asGuest({ kind: "configure", userId: me, roomId: input.roomId, seconds: input.seconds, variantMode: mode });
 }
 
-export function submitAnswer(input: { roomId: string; round: number; answer: string }) {
-  return invoke("submit", input);
+export async function submitAnswer(input: { roomId: string; round: number; answer: string }) {
+  if (cloud()) return invoke("submit", input);
+  const me = playerId();
+  if (hostTable) {
+    const result = hostTable.authority.submit({ userId: me, roomId: input.roomId, round: input.round, answer: input.answer });
+    hostTable.push();
+    return result;
+  }
+  return asGuest({ kind: "submit", userId: me, roomId: input.roomId, round: input.round, answer: input.answer });
 }
 
-export function advanceRoom(roomId: string) {
-  return invoke("advance", { roomId });
+export async function advanceRoom(roomId: string) {
+  if (cloud()) return invoke("advance", { roomId });
+  const me = playerId();
+  if (hostTable) {
+    hostTable.authority.advance({ userId: me, roomId });
+    hostTable.push();
+    return;
+  }
+  await asGuest({ kind: "advance", userId: me, roomId });
 }
 
-export function requestRematch(roomId: string) {
-  return invoke("rematch", { roomId }) as Promise<{ roomId?: string; waiting?: boolean }>;
+export async function requestRematch(roomId: string) {
+  if (cloud()) return invoke("rematch", { roomId }) as Promise<{ roomId?: string; waiting?: boolean }>;
+  const me = playerId();
+  if (hostTable) {
+    const next = hostTable.authority.rematch({ userId: me, roomId, seed: Date.now() % 1_000_000_000 });
+    if (next?.roomId) hostTable.note(next.roomId);
+    hostTable.push();
+    return next ?? {};
+  }
+  return asGuest<{ roomId?: string } | null>({ kind: "rematch", userId: me, roomId, seed: Date.now() % 1_000_000_000 }).then(
+    (next) => next ?? {},
+  );
 }
 
 export async function fetchSnapshot(roomId: string): Promise<DuelSnap> {
-  await ensureAnon();
-  const { data, error } = await supabase().rpc("duel_snapshot", { p_room: roomId });
-  if (error) throw new Error(error.message);
-  return data as DuelSnap;
+  if (cloud()) {
+    await ensureAnon();
+    const { data, error } = await supabase().rpc("duel_snapshot", { p_room: roomId });
+    if (error) throw new Error(error.message);
+    return data as DuelSnap;
+  }
+  const me = playerId();
+  if (hostTable) return hostTable.authority.snapshot(me, roomId);
+  return asGuest<DuelSnap>({ kind: "snapshot", userId: me, roomId });
 }
 
 export function subscribeRoom(roomId: string, onTick: (status: string) => void): () => void {
+  if (!cloud()) {
+    if (guestLink) {
+      const previous = guestLink.onSnap;
+      guestLink.onSnap = () => onTick("sync");
+      return () => {
+        if (guestLink) guestLink.onSnap = previous;
+      };
+    }
+    return () => undefined;
+  }
   const channel = supabase()
     .channel(`room:${roomId}`, { config: { private: true } })
     .on("postgres_changes", { event: "*", schema: "public", table: "duel_signals", filter: `room_id=eq.${roomId}` }, () =>
